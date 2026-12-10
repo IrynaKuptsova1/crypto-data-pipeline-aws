@@ -1,0 +1,190 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/crypto-data-pipeline-aws-glue",
+        "arn:aws:iam::ACCOUNT_ID:role/crypto-data-pipeline-aws-github"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/crypto-data-pipeline-aws-glue",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "glue.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:ListEntitiesForPolicy"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:policy/crypto-data-pipeline-aws-athena-read"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "glue:CreateJob",
+        "glue:GetJob",
+        "glue:UpdateJob",
+        "glue:DeleteJob",
+        "glue:TagResource",
+        "glue:UntagResource",
+        "glue:GetTags"
+      ],
+      "Resource": "arn:aws:glue:eu-central-1:ACCOUNT_ID:job/crypto-data-pipeline-aws-quotes-etl"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "glue:CreateDatabase",
+        "glue:GetDatabase",
+        "glue:UpdateDatabase",
+        "glue:DeleteDatabase"
+      ],
+      "Resource": [
+        "arn:aws:glue:eu-central-1:ACCOUNT_ID:catalog",
+        "arn:aws:glue:eu-central-1:ACCOUNT_ID:database/crypto_pipeline"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "glue:CreateTable",
+        "glue:GetTable",
+        "glue:UpdateTable",
+        "glue:DeleteTable"
+      ],
+      "Resource": [
+        "arn:aws:glue:eu-central-1:ACCOUNT_ID:catalog",
+        "arn:aws:glue:eu-central-1:ACCOUNT_ID:database/crypto_pipeline",
+        "arn:aws:glue:eu-central-1:ACCOUNT_ID:table/crypto_pipeline/quotes"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "lakeformation:ListResources",
+        "lakeformation:DescribeResource",
+        "lakeformation:DescribeLakeFormationIdentityCenterConfiguration"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-central-1"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "athena:CreateWorkGroup",
+        "athena:GetWorkGroup",
+        "athena:UpdateWorkGroup",
+        "athena:DeleteWorkGroup",
+        "athena:ListTagsForResource",
+        "athena:TagResource",
+        "athena:UntagResource"
+      ],
+      "Resource": "arn:aws:athena:eu-central-1:ACCOUNT_ID:workgroup/crypto-data-pipeline-aws-athena"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucketMultipartUploads"
+      ],
+      "Resource": "arn:aws:s3:::BUCKET_NAME"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::BUCKET_NAME",
+      "Condition": {
+        "StringLikeIfExists": {
+          "s3:prefix": [
+            "",
+            "athena-results",
+            "athena-results/*"
+          ]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::BUCKET_NAME/athena-results/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-central-1"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+        "logs:GetDataProtectionPolicy",
+        "logs:DescribeIndexPolicies"
+      ],
+      "Resource": [
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/crypto-pipeline/crypto-data-pipeline-aws/error",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/crypto-pipeline/crypto-data-pipeline-aws/error:*",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/crypto-pipeline/crypto-data-pipeline-aws/output",
+        "arn:aws:logs:eu-central-1:ACCOUNT_ID:log-group:/crypto-pipeline/crypto-data-pipeline-aws/output:*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "logs:DescribeResourcePolicies",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "eu-central-1"
+        }
+      }
+    }
+  ]
+}

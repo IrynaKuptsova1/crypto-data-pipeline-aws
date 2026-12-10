@@ -1,0 +1,74 @@
+name: Daily quotes
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      quote_date:
+        description: Completed UTC date (YYYY-MM-DD, blank means yesterday)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: crypto-quotes-etl
+  cancel-in-progress: false
+
+jobs:
+  quotes:
+    if: github.ref == 'refs/heads/main' && vars.PIPELINE_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AWS_REGION: eu-central-1
+      AWS_DEFAULT_REGION: eu-central-1
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      GLUE_JOB_NAME: ${{ vars.GLUE_JOB_NAME }}
+      TIDB_HOST: ${{ vars.TIDB_HOST }}
+      TIDB_PORT: ${{ vars.TIDB_PORT }}
+      REQUESTED_DATE: ${{ inputs.quote_date }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: Export date and run Glue
+        shell: bash
+        env:
+          TIDB_USER: ${{ secrets.TIDB_USER }}
+          TIDB_PASSWORD: ${{ secrets.TIDB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          day="${REQUESTED_DATE:-$(date -u -d yesterday +%F)}"
+          if [[ ! "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "quote_date must use YYYY-MM-DD" >&2
+            exit 2
+          fi
+          : "${GLUE_JOB_NAME:?Set GLUE_JOB_NAME}"
+          python export_quotes.py --date "$day"
+          arguments="$(printf '{"--quote_date":"%s"}' "$day")"
+          run_id="$(AWS_MAX_ATTEMPTS=1 aws glue start-job-run --job-name "$GLUE_JOB_NAME" \
+            --arguments "$arguments" --query JobRunId --output text)"
+          echo "Glue job run: $run_id"
+          for attempt in {1..100}; do
+            state="$(aws glue get-job-run --job-name "$GLUE_JOB_NAME" --run-id "$run_id" \
+              --query JobRun.JobRunState --output text)"
+            case "$state" in
+              SUCCEEDED) exit 0 ;;
+              STARTING|RUNNING|STOPPING|WAITING) sleep 12 ;;
+              *) echo "Glue ended in state $state" >&2; exit 1 ;;
+            esac
+          done
+          echo "Timed out waiting for $run_id" >&2
+          exit 1

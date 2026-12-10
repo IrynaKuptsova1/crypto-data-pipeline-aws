@@ -1,0 +1,30 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+/infra/iam/*.local.json
+
+# Virtual environments, Python caches and test artifacts
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Spark, logs and local exports
+spark-warehouse/
+metastore_db/
+.sparkStaging/
+spark-events/
+*.log
+*.log.*
+logs/
+/data/
+.DS_Store

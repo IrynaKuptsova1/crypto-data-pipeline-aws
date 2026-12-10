@@ -1,0 +1,15 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "glue:GetJob",
+        "glue:StartJobRun",
+        "glue:GetJobRun",
+        "glue:BatchStopJobRun"
+      ],
+      "Resource": "arn:aws:glue:eu-central-1:ACCOUNT_ID:job/crypto-data-pipeline-aws-quotes-etl"
+    }
+  ]
+}

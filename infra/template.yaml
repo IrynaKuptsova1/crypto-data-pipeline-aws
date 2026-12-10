@@ -1,0 +1,220 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Crypto quotes pipeline with S3, Glue ETL and Athena.
+Parameters:
+  BucketName:
+    Type: String
+    MinLength: 3
+    MaxLength: 63
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]*[a-z0-9]$'
+    Description: Existing private S3 bucket in this account and region.
+  GitHubRepository:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$'
+    Description: GitHub OIDC repository subject component (owner@ID/repo@ID or legacy owner/repo). Empty disables the role.
+Conditions:
+  CreateGitHubRole: !Not [!Equals [!Ref GitHubRepository, '']]
+Resources:
+  GlueErrorLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/crypto-pipeline/${AWS::StackName}/error'
+      RetentionInDays: 7
+  GlueOutputLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/crypto-pipeline/${AWS::StackName}/output'
+      RetentionInDays: 7
+
+  GlueRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-glue'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: glue.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ProcessQuotes
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetBucketLocation
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}'
+                Condition:
+                  StringLikeIfExists:
+                    s3:prefix: ['', 'raw', 'raw/quotes*', 'scripts*', 'staging*']
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/scripts/quotes_etl.py'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/raw/quotes/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/staging/*'
+              - Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/staging/*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/curated/quotes/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/quality/quotes/*'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: [!GetAtt GlueErrorLog.Arn, !GetAtt GlueOutputLog.Arn]
+
+  QuotesJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub '${AWS::StackName}-quotes-etl'
+      Role: !GetAtt GlueRole.Arn
+      Command:
+        Name: glueetl
+        PythonVersion: '3'
+        ScriptLocation: !Sub 's3://${BucketName}/scripts/quotes_etl.py'
+      GlueVersion: '5.0'
+      ExecutionClass: STANDARD
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      ExecutionProperty: {MaxConcurrentRuns: 1}
+      MaxRetries: 0
+      Timeout: 5
+      DefaultArguments:
+        --bucket: !Ref BucketName
+        --TempDir: !Sub 's3://${BucketName}/staging/glue-temp/'
+        --job-bookmark-option: job-bookmark-disable
+        --custom-logGroup-prefix: !Sub '/crypto-pipeline/${AWS::StackName}'
+
+  QuotesDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: crypto_pipeline
+  QuotesTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref QuotesDatabase
+      TableInput:
+        Name: quotes
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: parquet
+          projection.enabled: 'true'
+          projection.quote_date.type: date
+          projection.quote_date.format: yyyy-MM-dd
+          projection.quote_date.range: '2020-01-01,NOW'
+          projection.quote_date.interval: '1'
+          projection.quote_date.interval.unit: DAYS
+          storage.location.template: !Sub 's3://${BucketName}/curated/quotes/quote_date=${!quote_date}/'
+        PartitionKeys:
+          - {Name: quote_date, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${BucketName}/curated/quotes/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: id, Type: bigint}
+            - {Name: symbol, Type: string}
+            - {Name: market, Type: string}
+            - {Name: price, Type: double}
+            - {Name: created_time, Type: bigint}
+            - {Name: created_at, Type: timestamp}
+            - {Name: interval_start, Type: bigint}
+
+  AthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-athena'
+      State: ENABLED
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 10485760
+        ResultConfiguration:
+          OutputLocation: !Sub 's3://${BucketName}/athena-results/'
+          EncryptionConfiguration: {EncryptionOption: SSE_S3}
+
+  AthenaReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${AWS::StackName}-athena-read'
+      Description: Read curated quotes and run analytics in the pipeline workgroup.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [athena:StartQueryExecution, athena:StopQueryExecution, athena:GetQueryExecution, athena:GetQueryResults, athena:GetWorkGroup, athena:ListQueryExecutions]
+            Resource: !Sub 'arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${AthenaWorkGroup}'
+          - Effect: Allow
+            Action: [glue:GetDatabase, glue:GetTable, glue:GetTables]
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog'
+              - !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${QuotesDatabase}'
+              - !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${QuotesDatabase}/quotes'
+          - Effect: Allow
+            Action: s3:GetBucketLocation
+            Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}'
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}'
+            Condition:
+              StringLikeIfExists:
+                s3:prefix: ['', 'curated*', 'quality*', 'athena-results*']
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/curated/quotes/*'
+              - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/quality/quotes/*'
+              - !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/athena-results/*'
+          - Effect: Allow
+            Action: [s3:PutObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
+            Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/athena-results/*'
+
+  GitHubRole:
+    Type: AWS::IAM::Role
+    Condition: CreateGitHubRole
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-github'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubRepository}:ref:refs/heads/main'
+      Policies:
+        - PolicyName: RunDailyQuotes
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${BucketName}/raw/quotes/*'
+              - Effect: Allow
+                Action: [glue:StartJobRun, glue:GetJobRun]
+                Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/${AWS::StackName}-quotes-etl'
+
+Outputs:
+  DataBucketName:
+    Value: !Ref BucketName
+  QuotesJobName:
+    Value: !Ref QuotesJob
+  AthenaWorkGroupName:
+    Value: !Ref AthenaWorkGroup
+  AthenaReadPolicyArn:
+    Value: !Ref AthenaReadPolicy
+  GitHubRoleArn:
+    Condition: CreateGitHubRole
+    Value: !GetAtt GitHubRole.Arn
